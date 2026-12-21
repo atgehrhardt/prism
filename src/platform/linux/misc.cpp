@@ -1103,6 +1103,7 @@ namespace platf {
    * @return Wayland display names, or an empty list when discovery fails.
    */
   std::vector<std::string> wl_display_names();
+
   /**
    * @brief Check whether Wayland capture is available for the current session.
    *
