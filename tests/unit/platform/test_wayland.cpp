@@ -56,9 +56,8 @@ protected:
     ASSERT_EQ(interfaces.monitors.size(), 1);
   }
 
-  /** @brief Disconnect clients and stop the server before deleting its socket. */
+  /** @brief Stop the server and let member destruction release bindings before the client display. */
   void TearDown() override {
-    display.reset();
     running = false;
     if (worker.joinable()) {
       worker.join();
@@ -119,7 +118,9 @@ protected:
       },
     };
     auto resource = wl_resource_create(client, &wp_color_manager_v1_interface, 1, id);
-    wl_resource_set_implementation(resource, &implementation, data, nullptr);
+    wl_resource_set_implementation(resource, &implementation, data, [](wl_resource *resource) {
+      ++static_cast<WaylandCaptureTest *>(wl_resource_get_user_data(resource))->released_managers;
+    });
     wp_color_manager_v1_send_done(resource);
   }
 
@@ -158,7 +159,21 @@ protected:
   std::atomic<uint32_t> max_luminance = 1000;  ///< Advertised mastering peak in nits.
   std::atomic<bool> failed_description = false;  ///< Simulate output loss.
   std::atomic<int> captures = 0;  ///< Number of capture requests actually sent.
+  std::atomic<int> released_managers = 0;  ///< Color managers released by clients.
 };
+
+/** @brief Dropping a probe's registry should release its globals while the connection is still open. */
+TEST_F(WaylandCaptureTest, ReleasesProbeBindingsBeforeDisconnect) {
+  {
+    wl::interface_t probe;
+    probe.listen(display->registry());
+    ASSERT_TRUE(display->roundtrip());
+    ASSERT_NE(probe.color_manager, nullptr);
+  }
+  ASSERT_TRUE(display->roundtrip());
+  EXPECT_EQ(released_managers, 1);
+  EXPECT_TRUE(metadata());
+}
 
 TEST_F(WaylandCaptureTest, ReadsActualHdr10Metadata) {
   const auto hdr = metadata();
@@ -288,6 +303,7 @@ TEST(WaylandCaptureGpu, ReusesFreeHdrBuffers) {
 
   const auto monitors = wl::monitors(socket);
   ASSERT_EQ(monitors.size(), 1);
+  EXPECT_EQ(monitors.front()->output, nullptr);
   video::config_t config {};
   config.width = monitors.front()->viewport.width;
   config.height = monitors.front()->viewport.height;

@@ -8,6 +8,7 @@
 #include <gbm.h>
 #include <poll.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-client.h>
 #include <wayland-util.h>
 #include <xf86drm.h>
@@ -152,6 +153,19 @@ namespace wl {
       } {
   }
 
+  monitor_t::~monitor_t() {
+    detach();
+  }
+
+  void monitor_t::detach() {
+    if (xdg_output) {
+      zxdg_output_v1_destroy(std::exchange(xdg_output, nullptr));
+    }
+    if (output) {
+      wl_output_destroy(std::exchange(output, nullptr));
+    }
+  }
+
   inline void monitor_t::xdg_name(zxdg_output_v1 *, const char *name) {
     this->name = name;
 
@@ -194,7 +208,7 @@ namespace wl {
   }
 
   void monitor_t::listen(zxdg_output_manager_v1 *output_manager) {
-    auto xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, output);
+    xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, output);
     zxdg_output_v1_add_listener(xdg_output, &xdg_listener, this);
     wl_output_add_listener(output, &wl_listener, this);
   }
@@ -214,7 +228,27 @@ namespace wl {
       } {
   }
 
+  interface_t::~interface_t() {
+    monitors.clear();
+    if (output_manager) {
+      zxdg_output_manager_v1_destroy(output_manager);
+    }
+    if (screencopy_manager) {
+      zwlr_screencopy_manager_v1_destroy(screencopy_manager);
+    }
+    if (dmabuf_interface) {
+      zwp_linux_dmabuf_v1_destroy(dmabuf_interface);
+    }
+    if (color_manager) {
+      wp_color_manager_v1_destroy(color_manager);
+    }
+    if (registry) {
+      wl_registry_destroy(registry);
+    }
+  }
+
   void interface_t::listen(wl_registry *registry) {
+    this->registry = registry;
     wl_registry_add_listener(registry, &listener, this);
   }
 
@@ -703,6 +737,10 @@ namespace wl {
 
     display.roundtrip();
 
+    // Only the snapshot of the monitor metadata outlives this connection.
+    for (auto &monitor : interface.monitors) {
+      monitor->detach();
+    }
     return std::move(interface.monitors);
   }
 

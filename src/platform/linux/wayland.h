@@ -246,6 +246,8 @@ namespace wl {
      * @param output Wayland output object being described.
      */
     explicit monitor_t(wl_output *output);
+    /** @brief Release this monitor's protocol objects before the display disconnects. */
+    ~monitor_t();
 
     monitor_t(monitor_t &&) = delete;
     monitor_t(const monitor_t &) = delete;
@@ -258,6 +260,8 @@ namespace wl {
      * @param output_manager xdg-output manager used to query logical monitor metadata.
      */
     void listen(zxdg_output_manager_v1 *output_manager);
+    /** @brief Detach the protocol objects while preserving the monitor's name and geometry. */
+    void detach();
     /**
      * @brief Store the xdg-output logical monitor name.
      *
@@ -337,6 +341,9 @@ namespace wl {
     platf::touch_port_t viewport;  ///< Logical monitor bounds used to scale absolute input.
     wl_output_listener wl_listener;  ///< Callback table for wl-output events.
     zxdg_output_v1_listener xdg_listener;  ///< Callback table for xdg-output events.
+
+  private:
+    zxdg_output_v1 *xdg_output = nullptr;  ///< Logical output bound during monitor discovery.
   };
 
   /**
@@ -360,6 +367,8 @@ namespace wl {
     };
 
     interface_t() noexcept;
+    /** @brief Release registry bindings before their Wayland connection closes. */
+    ~interface_t();
 
     interface_t(interface_t &&) = delete;
     interface_t(const interface_t &) = delete;
@@ -369,7 +378,7 @@ namespace wl {
     /**
      * @brief Discover compositor globals from the Wayland registry.
      *
-     * @param registry Wayland registry announcing globals.
+     * @param registry Newly created registry whose ownership transfers to this listener.
      */
     void listen(wl_registry *registry);
 
@@ -411,6 +420,7 @@ namespace wl {
     void add_interface(wl_registry *registry, std::uint32_t id, const char *interface, std::uint32_t version);
     void del_interface(wl_registry *registry, uint32_t id);
 
+    wl_registry *registry = nullptr;  ///< Owned registry for this capture connection.
     std::bitset<MAX_INTERFACES> interface;
     wl_registry_listener listener;
     zwp_linux_dmabuf_v1_listener dmabuf_listener;
@@ -447,7 +457,7 @@ namespace wl {
     /**
      * @brief Return the Wayland registry for global discovery.
      *
-     * @return Wayland registry used to discover compositor globals.
+     * @return New registry proxy to pass to interface_t::listen().
      */
     wl_registry *registry();
 
