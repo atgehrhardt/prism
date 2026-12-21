@@ -11,6 +11,13 @@
 #include <tuple>
 #include <utility>
 
+// lib includes
+#include <ffnvcodec/nvEncodeAPI.h>
+
+extern "C" {
+#include <libavutil/opt.h>
+}
+
 // local includes
 #include <src/config.h>
 #include <src/video.h>
@@ -48,6 +55,37 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_P(EncoderTest, ValidateEncoder) {
   // todo:: test something besides fixture setup
+}
+
+/**
+ * @brief Check the numeric SDK options Prism sends to FFmpeg without opening a GPU session.
+ */
+TEST(NvencOptions, MatchLinkedFFmpeg) {
+  for (const auto *codec : {&video::nvenc.h264, &video::nvenc.hevc, &video::nvenc.av1}) {
+    SCOPED_TRACE(codec->name);
+    const auto *encoder = avcodec_find_encoder_by_name(codec->name.c_str());
+    if (!encoder) {
+      continue;  // Custom FFmpeg builds can omit NVENC codecs.
+    }
+
+    video::avcodec_ctx_t context {avcodec_alloc_context3(encoder)};
+    ASSERT_NE(context, nullptr);
+    ASSERT_NE(context->priv_data, nullptr);
+    auto check_option = [&](const char *unit, const char *name, int expected) {
+      const auto *option = av_opt_find(context->priv_data, name, unit, 0, 0);
+      ASSERT_NE(option, nullptr) << name;
+      EXPECT_EQ(option->default_val.i64, expected) << name;
+    };
+    check_option("tune", "ull", NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY);
+    check_option("rc", "cbr", NV_ENC_PARAMS_RC_CBR);
+    check_option("multipass", "disabled", NV_ENC_MULTI_PASS_DISABLED);
+    check_option("multipass", "qres", NV_ENC_TWO_PASS_QUARTER_RESOLUTION);
+    check_option("multipass", "fullres", NV_ENC_TWO_PASS_FULL_RESOLUTION);
+    if (codec == &video::nvenc.h264) {
+      check_option("coder", "cabac", NV_ENC_H264_ENTROPY_CODING_MODE_CABAC);
+      check_option("coder", "cavlc", NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC);
+    }
+  }
 }
 
 TEST(VideoFrameScale, ConvertsExternallyOwnedBgr0Pixels) {

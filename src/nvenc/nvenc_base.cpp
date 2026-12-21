@@ -15,7 +15,9 @@
 
 /**
  * @def MAKE_NVENC_VER(major, minor)
- * @brief Macro for MAKE NVENC VER.
+ * @brief Pack a Video Codec SDK version for comparison with NVENCAPI_VERSION.
+ * @param major SDK major version.
+ * @param minor SDK minor version.
  */
 #define MAKE_NVENC_VER(major, minor) ((major) | ((minor) << 24))
 
@@ -24,7 +26,9 @@
 // - NV_ENC_*_VER definitions where the value inside NVENCAPI_STRUCT_VERSION() was increased
 // - Incompatible struct changes in nvEncodeAPI.h (fields removed, semantics changed, etc.)
 // - Test both old and new drivers with all supported codecs
-#if NVENCAPI_VERSION != MAKE_NVENC_VER(13U, 0U)
+// SDK 13.1 keeps the structure revisions used here. Its new HEVC and picture
+// fields occupy reserved space and remain zero unless explicitly enabled.
+#if NVENCAPI_VERSION != MAKE_NVENC_VER(13U, 1U)
   #error Check and update NVENC code for backwards compatibility!
 #endif
 
