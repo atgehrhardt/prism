@@ -157,6 +157,19 @@ To check if you are affected by this issue, look out for this message in your Pr
 Warning: EGL: context priority set to HIGH but CAP_SYS_NICE capability is missing
 ```
 
+`install-source.sh` installs Prism under `~/.local` without setting file capabilities.
+The RPM and Arch packages grant `CAP_SYS_NICE` to Prism. Run
+`getcap ~/.local/bin/prism` to check a source install. An empty result means
+the executable has no file capabilities.
+
+For [headless HDR](headless-hdr.md), this warning describes Prism's EGL context.
+The private `prism-labwc` compositor requests its own high-priority Vulkan queue
+and falls back to normal priority if the driver denies the request. Compositing
+and color conversion still need GPU time even when NVENC utilization is low.
+Try lowering the game's render resolution or graphics settings and compare the
+received frame rate and host processing time. The recommendations below apply
+to regular desktop sessions.
+
 > [!IMPORTANT]
 > Switching to Vulkan encoding should resolve the issue for the majority of configurations, but refer to this
 > table for recommended configurations (especially if Vulkan encoding is not supported on your system):

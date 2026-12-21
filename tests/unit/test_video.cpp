@@ -88,6 +88,38 @@ TEST(NvencOptions, MatchLinkedFFmpeg) {
   }
 }
 
+/** @brief Preserve the default and the full range of NVENC quality selections. */
+TEST(NvencPreset, SelectsNamedQualityLevels) {
+  EXPECT_EQ(config::nv::ffmpeg_preset_from_quality(nvenc::nvenc_config {}.quality_preset), "p1");
+  const std::array presets {"p1", "p2", "p3", "p4", "p5", "p6", "p7"};
+  for (int quality = 1; quality <= 7; ++quality) {
+    EXPECT_EQ(config::nv::ffmpeg_preset_from_quality(quality), presets[quality - 1]);
+  }
+}
+
+/** @brief Check the linked FFmpeg option tables without opening a hardware encoder. */
+TEST(NvencPreset, AcceptedByFfmpeg) {
+  bool available = false;
+  for (const auto *format : {&video::nvenc.h264, &video::nvenc.hevc, &video::nvenc.av1}) {
+    SCOPED_TRACE(format->name);
+    const auto codec = avcodec_find_encoder_by_name(format->name.c_str());
+    if (!codec) {
+      continue;  // Custom FFmpeg builds can omit NVENC codecs.
+    }
+    available = true;
+    video::avcodec_ctx_t ctx {avcodec_alloc_context3(codec)};
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_NE(ctx->priv_data, nullptr);
+    for (int quality = 1; quality <= 7; ++quality) {
+      const auto preset = config::nv::ffmpeg_preset_from_quality(quality);
+      EXPECT_EQ(av_opt_set(ctx->priv_data, "preset", preset.c_str(), 0), 0) << preset;
+    }
+  }
+  if (!available) {
+    GTEST_SKIP() << "FFmpeg was built without NVENC support";
+  }
+}
+
 TEST(VideoFrameScale, ConvertsExternallyOwnedBgr0Pixels) {
   constexpr int width = 2;
   constexpr int height = 2;

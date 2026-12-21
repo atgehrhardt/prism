@@ -8,6 +8,7 @@
 #include <gbm.h>
 #include <poll.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-client.h>
 #include <wayland-util.h>
 #include <xf86drm.h>
@@ -16,6 +17,7 @@
 #include <lizardbyte/common/env.h>
 
 // local includes
+#include "dmabuf_sync.h"
 #include "graphics.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -151,6 +153,19 @@ namespace wl {
       } {
   }
 
+  monitor_t::~monitor_t() {
+    detach();
+  }
+
+  void monitor_t::detach() {
+    if (xdg_output) {
+      zxdg_output_v1_destroy(std::exchange(xdg_output, nullptr));
+    }
+    if (output) {
+      wl_output_destroy(std::exchange(output, nullptr));
+    }
+  }
+
   inline void monitor_t::xdg_name(zxdg_output_v1 *, const char *name) {
     this->name = name;
 
@@ -193,7 +208,7 @@ namespace wl {
   }
 
   void monitor_t::listen(zxdg_output_manager_v1 *output_manager) {
-    auto xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, output);
+    xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, output);
     zxdg_output_v1_add_listener(xdg_output, &xdg_listener, this);
     wl_output_add_listener(output, &wl_listener, this);
   }
@@ -213,7 +228,27 @@ namespace wl {
       } {
   }
 
+  interface_t::~interface_t() {
+    monitors.clear();
+    if (output_manager) {
+      zxdg_output_manager_v1_destroy(output_manager);
+    }
+    if (screencopy_manager) {
+      zwlr_screencopy_manager_v1_destroy(screencopy_manager);
+    }
+    if (dmabuf_interface) {
+      zwp_linux_dmabuf_v1_destroy(dmabuf_interface);
+    }
+    if (color_manager) {
+      wp_color_manager_v1_destroy(color_manager);
+    }
+    if (registry) {
+      wl_registry_destroy(registry);
+    }
+  }
+
   void interface_t::listen(wl_registry *registry) {
+    this->registry = registry;
     wl_registry_add_listener(registry, &listener, this);
   }
 
@@ -338,13 +373,27 @@ namespace wl {
     zwp_linux_dmabuf_v1 *dmabuf_interface,
     const std::map<std::uint32_t, std::vector<std::uint64_t>> *supported_modifiers,
     wl_output *output,
-    bool blend_cursor
+    bool blend_cursor,
+    const std::shared_ptr<egl::img_descriptor_t> &image
   ) {
     // A timeout does not cancel the server's request. Reuse it until a
     // terminal callback arrives instead of letting two captures share buffers.
     if (status == WAITING) {
       return;
     }
+    if (image) {
+      // Keep proxies on the Wayland thread, even when an encoder outlives the display.
+      std::erase_if(buffers, [](const auto &entry) {
+        return entry.first.expired();
+      });
+      prepared_buffer = &buffers[image];
+      if (prepared_buffer->buffer) {
+        auto next = get_next_frame();
+        next->destroy();
+        std::swap(next->sd, image->sd);
+      }
+    }
+
     this->dmabuf_interface = dmabuf_interface;
     this->supported_modifiers = supported_modifiers;
     y_invert = false;
@@ -369,6 +418,7 @@ namespace wl {
   }
 
   void dmabuf_t::finish_frame() {
+    prepared_buffer = nullptr;
     if (active_params) {
       zwp_linux_buffer_params_v1_destroy(active_params);
       active_params = nullptr;
@@ -516,6 +566,19 @@ namespace wl {
 
     // Prefer DMA-BUF if supported
     if (dmabuf_info.supported && dmabuf_interface) {
+      if (prepared_buffer && prepared_buffer->buffer) {
+        const auto &sd = next_frame->sd;
+        if (prepared_buffer->released && sd.fourcc == dmabuf_info.format &&
+            sd.width == dmabuf_info.width && sd.height == dmabuf_info.height &&
+            dmabuf_writable(sd.fds)) {
+          prepared_buffer->released = false;
+          zwlr_screencopy_frame_v1_copy(frame, prepared_buffer->buffer.get());
+          return;
+        }
+        // A busy or incompatible buffer must never be overwritten.
+        prepared_buffer->buffer.reset();
+      }
+
       // Store format info first
       next_frame->sd.fourcc = dmabuf_info.format;
       next_frame->sd.width = dmabuf_info.width;
@@ -544,8 +607,18 @@ namespace wl {
     auto frame = static_cast<zwlr_screencopy_frame_v1 *>(data);
     auto self = static_cast<dmabuf_t *>(zwlr_screencopy_frame_v1_get_user_data(frame));
 
-    // Store for cleanup
-    self->current_wl_buffer = buffer;
+    if (self->prepared_buffer) {
+      static const wl_buffer_listener listener = {
+        .release = [](void *data, wl_buffer *) {
+          static_cast<buffer_t *>(data)->released = true;
+        },
+      };
+      self->prepared_buffer->buffer.reset(buffer, wl_buffer_destroy);
+      self->prepared_buffer->released = false;
+      wl_buffer_add_listener(buffer, &listener, self->prepared_buffer);
+    } else {
+      self->current_wl_buffer = buffer;
+    }
 
     // Start the actual copy
     zwp_linux_buffer_params_v1_destroy(params);
@@ -582,6 +655,9 @@ namespace wl {
     current_frame->destroy();
     current_frame = get_next_frame();
     current_frame->y_invert = y_invert;
+    if (prepared_buffer) {
+      current_frame->buffer = prepared_buffer->buffer;
+    }
 
     std::uint64_t sec = (std::uint64_t(tv_sec_hi) << 32) | tv_sec_lo;
     auto ready_ts = std::chrono::seconds(sec) + std::chrono::nanoseconds(tv_nsec);
@@ -589,12 +665,8 @@ namespace wl {
       std::chrono::duration_cast<std::chrono::steady_clock::duration>(ready_ts)
     };
 
-    // Keep the GBM buffer alive but destroy the Wayland objects
-    if (current_wl_buffer) {
-      wl_buffer_destroy(current_wl_buffer);
-      current_wl_buffer = nullptr;
-    }
-
+    // Plane descriptors keep the storage alive for the encoder. Only pooled
+    // imports retain their Wayland proxy for a future copy.
     cleanup_gbm();
 
     finish_frame();
@@ -624,6 +696,7 @@ namespace wl {
   ) {};
 
   void frame_t::destroy() {
+    buffer.reset();
     for (auto x = 0; x < 4; ++x) {
       if (sd.fds[x] >= 0) {
         close(sd.fds[x]);
@@ -664,6 +737,10 @@ namespace wl {
 
     display.roundtrip();
 
+    // Only the snapshot of the monitor metadata outlives this connection.
+    for (auto &monitor : interface.monitors) {
+      monitor->detach();
+    }
     return std::move(interface.monitors);
   }
 

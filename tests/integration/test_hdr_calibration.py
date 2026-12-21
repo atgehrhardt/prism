@@ -98,6 +98,16 @@ def run_test(build, compositor):
                     return image[index]
 
                 app = launch()
+                if environment.get("PRISM_TEST_GPU") == "1":
+                    subprocess.run(
+                        ["./test_prism", "--gtest_filter=WaylandCaptureGpu.*"],
+                        cwd=build / "tests",
+                        env={
+                            **environment,
+                            "PRISM_TEST_HDR_WAYLAND_DISPLAY": sockets[0].name,
+                        },
+                        check=True, timeout=15,
+                    )
                 assert abs(white_pixel() - 148) <= 1, (
                     "203-nit white was not preserved through HDR composition"
                 )

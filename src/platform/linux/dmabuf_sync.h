@@ -22,6 +22,31 @@ namespace wl {
   };
 
   /**
+   * @brief Check whether every DMA-BUF plane is idle before another GPU write.
+   *
+   * A consumer can release its image while GPU reads are still in flight.
+   * POLLOUT checks both read and write fences without stalling capture.
+   *
+   * @param fds Plane descriptors, with negative entries for unused planes.
+   * @return True when all exported planes are writable immediately.
+   */
+  inline bool dmabuf_writable(const int (&fds)[4]) {
+    pollfd planes[4] {};
+    nfds_t count = 0;
+    for (const int fd : fds) {
+      if (fd >= 0) {
+        planes[count++] = {fd, POLLOUT, 0};
+      }
+    }
+    if (!count || ::poll(planes, count, 0) != static_cast<int>(count)) {
+      return false;
+    }
+    return std::all_of(planes, planes + count, [](const pollfd &plane) {
+      return plane.revents == POLLOUT;
+    });
+  }
+
+  /**
    * @brief Wait until every exported plane is readable without exceeding the capture deadline.
    *
    * Screencopy readiness can precede GPU completion. Explicitly polling the

@@ -199,8 +199,7 @@ namespace wl {
 
       // Validate actual capture before advertising HDR to the encoder/client.
       if (hdr_metadata) {
-        std::shared_ptr<platf::img_t> unused;
-        if (snapshot({}, unused, 1000ms, true) != platf::capture_e::ok) {
+        if (snapshot(1000ms, true) != platf::capture_e::ok) {
           return -1;
         }
       }
@@ -240,13 +239,12 @@ namespace wl {
     /**
      * @brief Capture a display frame and wait for compositor GPU writes to finish.
      *
-     * @param pull_free_image_cb Callback that provides an available image buffer.
-     * @param img_out Captured wlroots image returned to the streaming pipeline.
      * @param timeout Maximum time to wait for the operation.
      * @param cursor Cursor image or visibility state to composite.
+     * @param image Optional free pool image for the next screencopy request.
      * @return Capture status reported to the streaming pipeline.
      */
-    inline platf::capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor) {
+    inline platf::capture_e snapshot(std::chrono::milliseconds timeout, bool cursor, const std::shared_ptr<egl::img_descriptor_t> &image = {}) {
       const auto now = std::chrono::steady_clock::now();
       if (hdr_metadata && hdr_live_ready && now >= next_hdr_profile_check) {
         next_hdr_profile_check = now + 250ms;
@@ -260,7 +258,7 @@ namespace wl {
       auto to = std::chrono::steady_clock::now() + timeout;
 
       // Dispatch events until we get a new frame or the timeout expires
-      dmabuf.listen(interface.screencopy_manager, interface.dmabuf_interface, &interface.supported_modifiers, output, cursor);
+      dmabuf.listen(interface.screencopy_manager, interface.dmabuf_interface, &interface.supported_modifiers, output, cursor, image);
       do {
         auto remaining_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(to - std::chrono::steady_clock::now());
         if (remaining_time_ms.count() < 0 || !display.dispatch(remaining_time_ms)) {
@@ -373,7 +371,7 @@ namespace wl {
      * @return Capture status reported to the streaming pipeline.
      */
     platf::capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor) {
-      auto status = wlr_t::snapshot(pull_free_image_cb, img_out, timeout, cursor);
+      auto status = wlr_t::snapshot(timeout, cursor);
       if (status != platf::capture_e::ok) {
         return status;
       }
@@ -571,12 +569,24 @@ namespace wl {
      * @return Capture status reported to the streaming pipeline.
      */
     platf::capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor) {
-      auto status = wlr_t::snapshot(pull_free_image_cb, img_out, timeout, cursor);
+      // Importing a fresh 4K buffer every frame makes wlroots recreate a Vulkan
+      // render target and wait for its queue on destruction. Reserve a free
+      // image before copying so the compositor can reuse its existing import.
+      if (hdr_metadata && mem_type == platf::mem_type_e::cuda && dmabuf.status != dmabuf_t::WAITING) {
+        pending_image.reset();
+        if (!pull_free_image_cb(pending_image)) {
+          return platf::capture_e::interrupted;
+        }
+      }
+
+      auto status = wlr_t::snapshot(timeout, cursor, std::static_pointer_cast<egl::img_descriptor_t>(pending_image));
       if (status != platf::capture_e::ok) {
         return status;
       }
 
-      if (!pull_free_image_cb(img_out)) {
+      if (pending_image) {
+        img_out = std::move(pending_image);
+      } else if (!pull_free_image_cb(img_out)) {
         return platf::capture_e::interrupted;
       }
       auto img = (egl::img_descriptor_t *) img_out.get();
@@ -588,6 +598,7 @@ namespace wl {
       img->sequence = sequence;
 
       img->sd = current_frame->sd;
+      img->buffer_owner = current_frame->buffer;
       img->y_invert = current_frame->y_invert;
       img->frame_timestamp = current_frame->frame_timestamp;
 
@@ -650,6 +661,7 @@ namespace wl {
       return 0;
     }
 
+    std::shared_ptr<platf::img_t> pending_image;  ///< Reserved pool image retained across screencopy timeouts.
     std::uint64_t sequence {};  ///< Monotonic capture sequence assigned to Wayland frames.
   };
 

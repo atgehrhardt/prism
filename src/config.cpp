@@ -47,6 +47,11 @@ namespace config {
 
   namespace nv {
 
+    std::string ffmpeg_preset_from_quality(int quality) {
+      // FFmpeg renumbered its private preset enum when it removed the legacy presets.
+      return std::format("p{}", quality);
+    }
+
     /**
      * @brief Parse the `nvenc_twopass` configuration value.
      *
@@ -1241,7 +1246,7 @@ namespace config {
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
     generic_f(vars, "nvenc_split_encode", video.nv.split_frame_encoding, nv::split_encode_from_view);
 
-    video.nv_legacy.preset = video.nv.quality_preset + 11;
+    video.nv_legacy.preset = nv::ffmpeg_preset_from_quality(video.nv.quality_preset);
     video.nv_legacy.multipass = video.nv.two_pass == nvenc::nvenc_two_pass::quarter_resolution ? NV_ENC_TWO_PASS_QUARTER_RESOLUTION :
                                 video.nv.two_pass == nvenc::nvenc_two_pass::full_resolution    ? NV_ENC_TWO_PASS_FULL_RESOLUTION :
                                                                                                  NV_ENC_MULTI_PASS_DISABLED;

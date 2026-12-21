@@ -61,6 +61,9 @@ python3 tests/integration/test_hdr_calibration.py cmake-build-prism ~/.local/bin
 This starts a separate compositor, checks captured PQ pixel values, exercises
 controller-equivalent input, and verifies preview, save, cancel, failed-save and
 per-device isolation. It requires a working Vulkan/GBM GPU and `grim`.
+With `BUILD_TESTS=ON`, set `PRISM_TEST_GPU=1` when running this command to
+also check that capture reuses free DMA-BUFs, preserves frames held by the
+encoder, and replaces buffers whose dimensions no longer match.
 
 ### Host installation
 
@@ -135,6 +138,11 @@ SDR sessions use the system labwc. An HDR request without `prism-labwc` fails
 before stopping the existing session. Capture fails if the selected private
 output lacks verified BT.2020/PQ colorimetry or produces an eight-bit buffer.
 
+On NVIDIA, `prism-labwc` may log `Failed to create modifier-less swapchain`
+while trying buffer layouts. If Prism subsequently verifies the headless HDR
+output and starts a 10-bit PQ stream, a later layout succeeded. For frame drops
+under heavy GPU load, see [encoder troubleshooting](troubleshooting.md#hardware-encoders-throttledrop-fps-during-high-gpu-load).
+
 ## Why a private compositor build is required
 
 The pinned labwc 0.20.1 supports HDR rendering, but wlroots 0.20.1's headless
@@ -163,6 +171,8 @@ Upstream references: [labwc output configuration](https://github.com/labwc/labwc
 | Delayed frames | A timeout could launch a second screencopy request sharing the first request's buffer state. | Retain one request across timeouts and release pending protocol objects on teardown. |
 | Buffer import | Only the first DMA-BUF plane was exported, breaking modifiers with auxiliary planes. | Export each plane with its own descriptor, stride, and offset. |
 | Buffer allocation | Failure of explicit modifier allocation fell back to an unrestricted layout the compositor might reject. | Use only negotiated implicit/linear fallbacks and preserve their import modifier. |
+| NVIDIA capture | Recreating a Vulkan render target for every HDR frame could stall the compositor under GPU load. | Reuse the import of a free capture image once the compositor and GPU have released it. |
+| NVENC presets | FFmpeg renumbered its presets, causing H.264, HEVC and AV1 startup probes to fail. | Pass the named presets `p1` through `p7` for the existing `nvenc_preset` values 1 through 7. |
 | Frame orientation | Capture ignored the compositor's vertical-inversion flag. | Carry orientation with each frame and reverse rows during conversion without reducing HDR precision. |
 | Build selection | A missing toolkit silently disabled NVIDIA GPU capture; distro library failures appeared deep in the compositor build. | Check CUDA selection and report missing/outdated compositor dependencies before building Prism. |
 | SDK headers | FFmpeg's bundled NVENC headers could shadow Prism's pinned SDK and fail its compatibility guard. | Keep the pinned headers first in the include search path. |
