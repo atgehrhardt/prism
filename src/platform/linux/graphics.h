@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -611,6 +612,7 @@ namespace egl {
      * @brief Reset the object to its initial empty state.
      */
     void reset() {
+      buffer_owner.reset();
       for (auto x = 0; x < 4; ++x) {
         if (sd.fds[x] >= 0) {
           close(sd.fds[x]);
@@ -621,9 +623,9 @@ namespace egl {
     }
 
     surface_descriptor_t sd;  ///< DMA-BUF surface descriptor for the captured image.
+    std::weak_ptr<void> buffer_owner;  ///< Identity of reusable DMA-BUF storage, empty for one-shot imports.
 
-    // Increment sequence when new rgb_t needs to be created
-    std::uint64_t sequence;  ///< Monotonic value used to detect when GL resources must be recreated.
+    std::uint64_t sequence;  ///< Monotonic capture sequence, zero for a dummy frame.
 
     // Frame is vertically flipped (GL convention)
     bool y_invert {false};  ///< Whether the shader should invert the Y axis.

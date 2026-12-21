@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #if defined(PRISM_ENABLE_PYROWAVE) && defined(PRISM_BUILD_VULKAN)
   #include "src/platform/linux/graphics.h"
+  #include "src/platform/linux/wayland.h"
   #include "src/pyrowave/api.h"
   #include "src/pyrowave/encoder.h"
   #include "src/pyrowave/protocol.h"
@@ -201,21 +202,6 @@ TEST(PyroWaveGpu, EncodeGeneratedDmaBufAndDecode) {
 }
 
   #ifdef PRISM_BUILD_WAYLAND
-namespace platf {
-  /**
-   * @brief Open the specified compositor's DMA-BUF screencopy backend for this integration test.
-   *
-   * @param type Requested GPU memory type.
-   * @param name Output name, empty to select the compositor's first output.
-   * @param config Negotiated video parameters.
-   * @param socket Explicit test-compositor socket.
-   * @param width Expected source width, or zero for its current mode.
-   * @param height Expected source height, or zero for its current mode.
-   * @return Initialized capture display, or null on failure.
-   */
-  std::shared_ptr<display_t> wl_display(mem_type_e type, const std::string &name, const video::config_t &config, const std::string &socket, int width, int height);
-}  // namespace platf
-
 /**
  * @brief Encode real screencopy DMA-BUF frames from an explicitly provided isolated test compositor.
  */

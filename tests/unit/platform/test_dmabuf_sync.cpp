@@ -10,6 +10,21 @@
 
 using namespace std::chrono_literals;
 
+/** @brief Reuse requires an idle write fence on every plane, including auxiliary planes. */
+TEST(DmabufSyncTest, ReusesOnlyWritablePlanes) {
+  int pipe_fds[2];
+  ASSERT_EQ(pipe(pipe_fds), 0);
+  const int writable[4] = {pipe_fds[1], -1, pipe_fds[1], -1};
+  const int busy[4] = {pipe_fds[1], pipe_fds[0], -1, -1};
+  const int missing[4] = {-1, -1, -1, -1};
+  EXPECT_TRUE(wl::dmabuf_writable(writable));
+  EXPECT_FALSE(wl::dmabuf_writable(busy));
+  EXPECT_FALSE(wl::dmabuf_writable(missing));
+  close(pipe_fds[0]);
+  EXPECT_FALSE(wl::dmabuf_writable(writable));
+  close(pipe_fds[1]);
+}
+
 /**
  * @brief Use a real pollable pipe to model an unsignaled and signaled write fence.
  */

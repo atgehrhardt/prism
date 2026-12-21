@@ -6,6 +6,7 @@
 #include <bitset>
 #include <fcntl.h>
 #include <filesystem>
+#include <map>
 #include <thread>
 
 // lib includes
@@ -551,10 +552,21 @@ namespace cuda {
     int convert(platf::img_t &img) override {
       auto &descriptor = (egl::img_descriptor_t &) img;
 
+      // A pooled Wayland image can receive replacement storage. Use the
+      // import's lifetime, since file descriptor numbers can be recycled.
+      const bool reusable = !descriptor.buffer_owner.expired();
+      if (reusable) {
+        // Drop the dummy texture and any imports retired by the capture pool.
+        std::erase_if(imports, [](const auto &entry) {
+          return entry.first.expired();
+        });
+      }
+      // One-shot frames share the empty key and follow the sequence counter.
+      auto &rgb = imports[descriptor.buffer_owner];
       if (descriptor.sequence == 0) {
         // For dummy images, use a blank RGB texture instead of importing a DMA-BUF
         rgb = egl::create_blank(img);
-      } else if (descriptor.sequence > sequence) {
+      } else if (!rgb->xrgb8 || (!reusable && descriptor.sequence > sequence)) {
         sequence = descriptor.sequence;
 
         rgb = egl::rgb_t {};
@@ -651,7 +663,7 @@ namespace cuda {
     int width;  ///< Frame or display width in pixels.
 
     std::uint64_t sequence;  ///< Capture sequence number associated with the frame.
-    egl::rgb_t rgb;  ///< Imported RGB source image used before CUDA conversion.
+    std::map<std::weak_ptr<void>, egl::rgb_t, std::owner_less<>> imports;  ///< EGL imports for this context, keyed by DMA-BUF lifetime.
 
     cu_resources cu_res;  ///< CUDA graphics resources registered for the current frame.
 

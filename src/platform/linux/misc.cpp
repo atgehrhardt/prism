@@ -58,6 +58,7 @@
 #include "src/platform/common.h"
 #include "src/process.h"
 #include "vaapi.h"
+#include "wayland.h"
 
 #ifdef __GNUC__
   #define PRISM_GNUC_EXTENSION __extension__
@@ -1102,27 +1103,6 @@ namespace platf {
    * @return Wayland display names, or an empty list when discovery fails.
    */
   std::vector<std::string> wl_display_names();
-  /**
-   * @brief Create a Wayland display capture backend.
-   *
-   * @param hwdevice_type Hardware device type requested for capture or encode.
-   * @param display_name Display name.
-   * @param config Configuration values to apply.
-   * @param wayland_display Explicit compositor socket, or empty to use the
-   *        process environment.
-   * @param expected_width Required output width, or zero for no check.
-   * @param expected_height Required output height, or zero for no check.
-   * @return Display backend, or nullptr when Wayland capture initialization fails.
-   */
-  std::shared_ptr<display_t> wl_display(
-    mem_type_e hwdevice_type,
-    const std::string &display_name,
-    const video::config_t &config,
-    const std::string &wayland_display = {},
-    int expected_width = 0,
-    int expected_height = 0
-  );
-
   /**
    * @brief Check whether Wayland capture is available for the current session.
    *

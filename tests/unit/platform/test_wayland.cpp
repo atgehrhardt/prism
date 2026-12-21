@@ -5,13 +5,17 @@
 #ifdef PRISM_BUILD_WAYLAND
 
   #include "src/platform/linux/wayland.h"
+  #include "src/video.h"
 
+  #include <array>
   #include <atomic>
   #include <color-management-v1-server.h>
+  #include <cstdlib>
   #include <drm_fourcc.h>
   #include <filesystem>
   #include <gbm.h>
   #include <gtest/gtest.h>
+  #include <sys/stat.h>
   #include <thread>
   #include <wayland-server.h>
   #include <wlr-screencopy-unstable-v1-server.h>
@@ -273,6 +277,80 @@ TEST_F(WaylandCaptureTest, DistinguishesCompositorExitFromCaptureTimeout) {
   wl_display_destroy_clients(server);
   EXPECT_FALSE(display->dispatch(std::chrono::milliseconds(20)));
   EXPECT_TRUE(display->has_error());
+}
+
+/** @brief Reuse only free HDR images and keep their planes alive after the capture connection closes. */
+TEST(WaylandCaptureGpu, ReusesFreeHdrBuffers) {
+  const auto socket = std::getenv("PRISM_TEST_HDR_WAYLAND_DISPLAY");
+  if (!std::getenv("PRISM_TEST_GPU") || !socket || !*socket) {
+    GTEST_SKIP() << "Set PRISM_TEST_GPU=1 and PRISM_TEST_HDR_WAYLAND_DISPLAY to an isolated prism-labwc HDR socket";
+  }
+
+  const auto monitors = wl::monitors(socket);
+  ASSERT_EQ(monitors.size(), 1);
+  video::config_t config {};
+  config.width = monitors.front()->viewport.width;
+  config.height = monitors.front()->viewport.height;
+  config.framerate = 60;
+  config.dynamicRange = 1;
+  auto display = platf::wl_display(platf::mem_type_e::cuda, monitors.front()->name, config, socket, config.width, config.height);
+  ASSERT_NE(display, nullptr);
+  ASSERT_TRUE(display->is_hdr());
+
+  // Hold the first frame as an encoder would while capturing twice into the other slot.
+  std::array pool {display->alloc_img(), display->alloc_img()};
+  std::shared_ptr<platf::img_t> held;
+  std::weak_ptr<void> retired;
+  std::array<ino_t, 5> buffers {};
+  size_t frames = 0;
+  bool cursor = true;
+  auto pull = [&](std::shared_ptr<platf::img_t> &image) {
+    for (auto &slot : pool) {
+      if (slot.use_count() == 1) {
+        image = slot;
+        return true;
+      }
+    }
+    return false;
+  };
+  auto push = [&](std::shared_ptr<platf::img_t> image, bool captured) {
+    if (!captured || !image) {
+      return false;
+    }
+    auto &descriptor = static_cast<egl::img_descriptor_t &>(*image);
+    EXPECT_FALSE(descriptor.buffer_owner.expired());
+    EXPECT_TRUE(wl::is_hdr_capture_format(descriptor.sd.fourcc));
+    EXPECT_EQ(descriptor.sd.width, config.width);
+    EXPECT_EQ(descriptor.sequence, frames + 1);
+    EXPECT_TRUE(descriptor.frame_timestamp);
+    struct stat info {};
+    EXPECT_EQ(fstat(descriptor.sd.fds[0], &info), 0);
+    buffers[frames++] = info.st_ino;
+    if (frames == 1 || frames == 3) {
+      held = std::move(image);
+    } else if (frames == 4) {
+      // A slot whose geometry no longer matches must get a fresh import.
+      retired = descriptor.buffer_owner;
+      --descriptor.sd.width;
+    }
+    return frames < buffers.size();
+  };
+  ASSERT_EQ(display->capture(push, pull, &cursor), platf::capture_e::ok);
+  ASSERT_EQ(frames, buffers.size());
+  EXPECT_NE(buffers[0], buffers[1]);
+  EXPECT_EQ(buffers[1], buffers[2]);
+  EXPECT_EQ(buffers[0], buffers[3]);
+  EXPECT_TRUE(retired.expired());
+  auto stop = [](auto &) {
+    return false;
+  };
+  EXPECT_EQ(display->capture(push, stop, &cursor), platf::capture_e::interrupted);
+  display.reset();
+  const auto &retained = static_cast<const egl::img_descriptor_t &>(*held);
+  EXPECT_TRUE(retained.buffer_owner.expired());
+  struct stat info {};
+  ASSERT_EQ(fstat(retained.sd.fds[0], &info), 0);
+  EXPECT_EQ(info.st_ino, buffers[2]);
 }
 
 #endif
