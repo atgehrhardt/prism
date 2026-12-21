@@ -141,4 +141,12 @@ foreach(codec IN ITEMS SvtAv1Enc x264 x265 hdr10plus dav1d)
 endforeach()
 list(APPEND FFMPEG_LIBRARIES ${FFMPEG_PLATFORM_LIBRARIES})
 
-set(FFMPEG_INCLUDE_DIRS "${FFMPEG_PREPARED_BINARIES}/include")
+# Expose only FFmpeg's own headers. Bundled va/ headers otherwise shadow
+# the system libva version and disable Prism's vaMapBuffer2 fallback on Ubuntu.
+set(FFMPEG_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/ffmpeg-include")
+cmake_path(ABSOLUTE_PATH FFMPEG_PREPARED_BINARIES NORMALIZE OUTPUT_VARIABLE FFMPEG_HEADER_ROOT)
+file(MAKE_DIRECTORY "${FFMPEG_INCLUDE_DIRS}")
+foreach(header IN ITEMS libavcodec libavutil libswscale config.h)
+    file(CREATE_LINK "${FFMPEG_HEADER_ROOT}/include/${header}"
+        "${FFMPEG_INCLUDE_DIRS}/${header}" SYMBOLIC)
+endforeach()

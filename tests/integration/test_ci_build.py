@@ -206,11 +206,15 @@ class FFmpegBuildTest(unittest.TestCase):
     """@brief Check archive selection for prebuilt FFmpeg bundles."""
 
     def test_decoder_dependencies(self):
-        """@brief Check link order with and without decoder libraries."""
+        """@brief Check FFmpeg header isolation and decoder link order."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             lib = root / "lib"
             lib.mkdir()
+            include = root / "include"
+            for name in ["libavcodec", "libavutil", "libswscale", "va"]:
+                (include / name).mkdir(parents=True)
+            (include / "config.h").touch()
             script = root / "check.cmake"
             script.write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
@@ -218,6 +222,7 @@ class FFmpegBuildTest(unittest.TestCase):
                 'set(FFMPEG_PLATFORM_LIBRARIES platform)\n'
                 f'include("{ROOT}/cmake/dependencies/ffmpeg.cmake")\n'
                 'file(WRITE "libs" "${FFMPEG_LIBRARIES}")\n'
+                'file(WRITE "headers" "${FFMPEG_INCLUDE_DIRS}")\n'
             )
             for decoders in (False, True):
                 with self.subTest(decoders=decoders):
@@ -231,6 +236,12 @@ class FFmpegBuildTest(unittest.TestCase):
                     subprocess.run(
                         ["cmake", "-P", str(script)], cwd=root, check=True
                     )
+                    headers = Path((root / "headers").read_text())
+                    self.assertFalse((headers / "va").exists())
+                    for item in include.iterdir():
+                        if item.name != "va":
+                            exposed = headers / item.name
+                            self.assertTrue(exposed.samefile(item))
                     self.assertEqual(
                         (root / "libs").read_text().split(";"),
                         [*map(str, archives), "platform"],
