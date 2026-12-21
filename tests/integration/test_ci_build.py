@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """@file
-@brief Regress CI change classification and incremental web build behavior.
+@brief Test CI change detection, FFmpeg linking and web builds.
 """
 
 import importlib.util
@@ -200,6 +200,52 @@ class ChangesTest(unittest.TestCase):
             self.assertIn("third-party/FFmpeg/Vulkan-Headers", commands[1])
             self.assertEqual(commands[2][-2:], ["enet", "nanors"])
             self.assertEqual(commands[3][-1], "third-party/googletest")
+
+
+class FFmpegBuildTest(unittest.TestCase):
+    """@brief Check archive selection for prebuilt FFmpeg bundles."""
+
+    def test_decoder_dependencies(self):
+        """@brief Check FFmpeg header isolation and decoder link order."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lib = root / "lib"
+            lib.mkdir()
+            include = root / "include"
+            for name in ["libavcodec", "libavutil", "libswscale", "va"]:
+                (include / name).mkdir(parents=True)
+            (include / "config.h").touch()
+            script = root / "check.cmake"
+            script.write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                'set(FFMPEG_PREPARED_BINARIES "${CMAKE_CURRENT_LIST_DIR}")\n'
+                'set(FFMPEG_PLATFORM_LIBRARIES platform)\n'
+                f'include("{ROOT}/cmake/dependencies/ffmpeg.cmake")\n'
+                'file(WRITE "libs" "${FFMPEG_LIBRARIES}")\n'
+                'file(WRITE "headers" "${FFMPEG_INCLUDE_DIRS}")\n'
+            )
+            for decoders in (False, True):
+                with self.subTest(decoders=decoders):
+                    names = ["avcodec", "swscale", "avutil", "cbs", "x264"]
+                    if decoders:
+                        names.insert(2, "swresample")
+                        names.append("dav1d")
+                    archives = [lib / f"lib{name}.a" for name in names]
+                    for archive in archives:
+                        archive.touch()
+                    subprocess.run(
+                        ["cmake", "-P", str(script)], cwd=root, check=True
+                    )
+                    headers = Path((root / "headers").read_text())
+                    self.assertFalse((headers / "va").exists())
+                    for item in include.iterdir():
+                        if item.name != "va":
+                            exposed = headers / item.name
+                            self.assertTrue(exposed.samefile(item))
+                    self.assertEqual(
+                        (root / "libs").read_text().split(";"),
+                        [*map(str, archives), "platform"],
+                    )
 
 
 class WebBuildTest(unittest.TestCase):

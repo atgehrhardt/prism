@@ -108,22 +108,8 @@ if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
         message(STATUS "Using existing FFmpeg binaries at ${FFMPEG_PREPARED_BINARIES}")
     endif()
 
-    # Set FFmpeg libraries
-    if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
-        set(HDR10_PLUS_LIBRARY "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
-    endif()
-
-    set(FFMPEG_LIBRARIES
-        "${FFMPEG_PREPARED_BINARIES}/lib/libavcodec.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libswscale.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libavutil.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libcbs.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libSvtAv1Enc.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libx264.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libx265.a"
-        ${HDR10_PLUS_LIBRARY}
-        ${FFMPEG_PLATFORM_LIBRARIES}
-    )
+    # The downloaded bundle always supplies the three software encoders.
+    set(FFMPEG_REQUIRED_ENCODERS SvtAv1Enc x264 x265)
 else()
     # User provided FFMPEG_PREPARED_BINARIES path
     message(STATUS "Using user-specified FFmpeg binaries at ${FFMPEG_PREPARED_BINARIES}")
@@ -132,31 +118,35 @@ else()
     if(NOT DEFINED FFMPEG_PLATFORM_LIBRARIES)
         set(FFMPEG_PLATFORM_LIBRARIES numa va va-drm va-x11 X11)
     endif()
-
-    # Set base FFmpeg libraries (always required)
-    set(FFMPEG_LIBRARIES
-        "${FFMPEG_PREPARED_BINARIES}/lib/libavcodec.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libswscale.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libavutil.a"
-        "${FFMPEG_PREPARED_BINARIES}/lib/libcbs.a"
-    )
-
-    # Add optional libraries if they exist (e.g., from prebuilt packages)
-    if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libSvtAv1Enc.a")
-        list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libSvtAv1Enc.a")
-    endif()
-    if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libx264.a")
-        list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libx264.a")
-    endif()
-    if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libx265.a")
-        list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libx265.a")
-    endif()
-    if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
-        list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
-    endif()
-
-    # Add platform libraries
-    list(APPEND FFMPEG_LIBRARIES ${FFMPEG_PLATFORM_LIBRARIES})
 endif()
 
-set(FFMPEG_INCLUDE_DIRS "${FFMPEG_PREPARED_BINARIES}/include")
+# Static archives must follow their consumers. Decoder-enabled bundles add
+# swresample (which itself uses avutil) and dav1d to libavcodec's dependencies.
+set(FFMPEG_LIBRARIES
+    "${FFMPEG_PREPARED_BINARIES}/lib/libavcodec.a"
+    "${FFMPEG_PREPARED_BINARIES}/lib/libswscale.a"
+)
+if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libswresample.a")
+    list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libswresample.a")
+endif()
+list(APPEND FFMPEG_LIBRARIES
+    "${FFMPEG_PREPARED_BINARIES}/lib/libavutil.a"
+    "${FFMPEG_PREPARED_BINARIES}/lib/libcbs.a"
+)
+
+foreach(codec IN ITEMS SvtAv1Enc x264 x265 hdr10plus dav1d)
+    if(codec IN_LIST FFMPEG_REQUIRED_ENCODERS OR EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/lib${codec}.a")
+        list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/lib${codec}.a")
+    endif()
+endforeach()
+list(APPEND FFMPEG_LIBRARIES ${FFMPEG_PLATFORM_LIBRARIES})
+
+# Expose only FFmpeg's own headers. Bundled va/ headers otherwise shadow
+# the system libva version and disable Prism's vaMapBuffer2 fallback on Ubuntu.
+set(FFMPEG_INCLUDE_DIRS "${CMAKE_BINARY_DIR}/ffmpeg-include")
+cmake_path(ABSOLUTE_PATH FFMPEG_PREPARED_BINARIES NORMALIZE OUTPUT_VARIABLE FFMPEG_HEADER_ROOT)
+file(MAKE_DIRECTORY "${FFMPEG_INCLUDE_DIRS}")
+foreach(header IN ITEMS libavcodec libavutil libswscale config.h)
+    file(CREATE_LINK "${FFMPEG_HEADER_ROOT}/include/${header}"
+        "${FFMPEG_INCLUDE_DIRS}/${header}" SYMBOLIC)
+endforeach()

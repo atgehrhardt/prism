@@ -152,8 +152,8 @@ list(APPEND PRISM_EXTERNAL_LIBRARIES
         libdisplaydevice::display_device
         lizardbyte::common
         nlohmann_json::nlohmann_json
-        ${Opus_LIBRARY}
         ${FFMPEG_LIBRARIES}
+        ${Opus_LIBRARY}  # libavcodec also uses Opus, so resolve it after the static archives.
         ${Boost_LIBRARIES}
         ${OPENSSL_LIBRARIES}
         ${PLATFORM_LIBRARIES})
