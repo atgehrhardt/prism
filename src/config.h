@@ -41,6 +41,16 @@ namespace config {
    */
   void log_config_settings(const std::unordered_map<std::string, std::string> &vars, bool save);
 
+  namespace nv {
+    /**
+     * @brief Translate a validated NVENC quality level to FFmpeg's named preset.
+     *
+     * @param quality Prism's `nvenc_preset` setting, from 1 through 7.
+     * @return The corresponding FFmpeg option name, from `p1` through `p7`.
+     */
+    std::string ffmpeg_preset_from_quality(int quality);
+  }  // namespace nv
+
   /**
    * @brief Video encoder, capture, and color settings loaded from configuration.
    */
@@ -65,7 +75,7 @@ namespace config {
     nvenc::nvenc_config nv;  ///< NVIDIA NVENC encoder settings.
 
     struct {
-      int preset;
+      std::string preset;  ///< Named FFmpeg preset shared by the NVENC codecs.
       int multipass;
       int h264_coder;
       int aq;
